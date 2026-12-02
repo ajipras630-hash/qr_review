@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QR Review Dinamis</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{font-family:Arial,sans-serif;color:#171717;background:#f4f5f7}
+*{box-sizing:border-box}body{margin:0;padding:16px}main{max-width:520px;margin:0 auto}
+header{padding:12px 2px 18px}h1{font-size:23px;margin:0 0 6px}p{color:#626262;line-height:1.45;font-size:14px}
+.card{background:white;border:1px solid #e6e6e6;border-radius:15px;padding:16px;margin:12px 0}
+label{display:block;font-size:13px;font-weight:700;margin:13px 0 6px}
+input{width:100%;padding:13px;border:1px solid #ccc;border-radius:9px;font-size:15px}
+button{border:0;border-radius:9px;padding:13px 15px;font-weight:700;font-size:14px;background:#171717;color:#fff;cursor:pointer}
+button.secondary{background:#e9eaed;color:#171717}button.danger{background:#9b2222}
+button:disabled{opacity:.5}.full{width:100%;margin-top:12px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row button{flex:1}.small{font-size:12px;color:#666}.hidden{display:none!important}
+.status{padding:11px;border-radius:9px;background:#f0f1f3;font-size:13px;line-height:1.5;margin-top:10px}
+.good{background:#e8f6ec;color:#17652d}.bad{background:#fff0ef;color:#9b2222}
+.item{border:1px solid #e8e8e8;border-radius:11px;padding:12px;margin-top:10px}
+.item strong{display:block;margin-bottom:5px}.pill{font-size:11px;padding:4px 8px;border-radius:30px;background:#eee;display:inline-block}
+.pill.on{background:#e2f5e8;color:#17652d}#qrbox{display:flex;justify-content:center;margin:14px auto}
+#qrbox img,#qrbox canvas{max-width:100%;height:auto}a{color:#1757a6;word-break:break-all}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>QR Google Review Dinamis</h1>
+<p>QR dibuat sebagai stok terlebih dahulu. Nama toko dan link Google Review diisi saat QR terjual.</p>
+</header>
+
+<section id="setup" class="card hidden">
+<h2 style="font-size:18px;margin-top:0">Pengaturan koneksi</h2>
+<p>Admin perlu memasukkan Project URL dan Publishable Key Supabase ke dalam kode website agar QR bisa dibuka dari HP pelanggan juga.</p>
+</section>
+
+<section id="scan" class="card hidden">
+<h2 style="font-size:18px;margin-top:0">Memeriksa QR...</h2>
+<div id="scanmsg" class="status">Mohon tunggu.</div>
+</section>
+
+<section id="login" class="card hidden">
+<h2 style="font-size:18px;margin-top:0">Login admin</h2>
+<label>Email admin</label><input id="email" type="email" autocomplete="username" placeholder="email admin">
+<label>Password</label><input id="password" type="password" autocomplete="current-password" placeholder="password">
+<button class="full" onclick="login()">Login</button>
+<div id="loginmsg" class="status hidden"></div>
+</section>
+
+<section id="dashboard" class="hidden">
+<div class="card">
+<div class="row" style="justify-content:space-between">
+<h2 style="font-size:18px;margin:0">Dashboard QR</h2>
+<button class="secondary" onclick="logout()">Keluar</button>
+</div>
+<p class="small">Buat QR kosong untuk stok. Saat sudah terjual, pilih QR di daftar lalu isi nama toko dan link Google Review.</p>
+<button class="full" onclick="createEmptyQR()">＋ Buat QR Kosong</button>
+<div id="formmsg" class="status hidden"></div>
+</div>
+
+<div class="card">
+<h2 style="font-size:18px;margin-top:0">Aktivasi / Edit QR</h2>
+<label>ID QR</label><input id="code" readonly placeholder="Pilih QR dari daftar">
+<label>Nama toko</label><input id="shop" placeholder="Contoh: Warung Berkah">
+<label>Link Google Review</label><input id="dest" type="url" placeholder="https://...">
+<button class="full" onclick="activateQR()">Simpan / Aktifkan QR Terpilih</button>
+<button class="full secondary" onclick="cancelEdit()">Batal memilih QR</button>
+<div id="editmsg" class="status hidden"></div>
+</div>
+
+<div class="card">
+<h2 style="font-size:18px;margin-top:0">Daftar QR / Stok</h2>
+<div id="items" class="small">Memuat data...</div>
+</div>
+
+<div class="card hidden" id="qrpanel">
+<h2 style="font-size:18px;margin-top:0">QR siap dicetak</h2>
+<p id="qrlabel" class="small"></p>
+<div id="qrbox"></div>
+<button class="full" onclick="downloadQR()">Download QR PNG</button>
+</div>
+</section>
+</main>
+
+<script>
+/*
+  PENTING:
+  Ganti dua nilai di bawah dengan Project URL dan Publishable Key Supabase milikmu.
+  Gunakan publishable/anon key, JANGAN gunakan service_role atau secret key.
+*/
+const SUPABASE_URL = "ISI_PROJECT_URL_DI_SINI";
+const SUPABASE_PUBLISHABLE_KEY = "ISI_PUBLISHABLE_KEY_DI_SINI";
+
+let client=null, selectedId=null, currentQRUrl='', currentCode='';
+const $=id=>document.getElementById(id);
+function show(id){$(id).classList.remove('hidden')}
+function hide(id){$(id).classList.add('hidden')}
+function msg(id,text,ok=false){$(id).textContent=text;$(id).className='status '+(ok?'good':'bad');show(id)}
+
+async function init(){
+ const params=new URLSearchParams(location.search), code=params.get('id');
+ if(!SUPABASE_URL.startsWith('https://') || SUPABASE_PUBLISHABLE_KEY.startsWith('ISI_') || !SUPABASE_PUBLISHABLE_KEY){
+   show('setup');$('setup').querySelector('p').textContent='Koneksi Supabase belum dipasang di file index.html. Admin perlu mengisi Project URL dan Publishable Key di bagian konstanta kode.';
+   return;
+ }
+ client=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+ if(code){show('scan');await redirectQR(code);return}
+ const {data:{session},error}=await client.auth.getSession();
+ if(error){show('login');msg('loginmsg','Tidak bisa memeriksa sesi: '+error.message);return}
+ if(session){show('dashboard');await loadItems()}else show('login');
+}
+async function redirectQR(code){
+ const {data,error}=await client.from('qr_products').select('shop_name,destination_url,is_active').eq('code',code).maybeSingle();
+ if(error||!data){$('scanmsg').textContent='QR tidak ditemukan. Hubungi admin.';return}
+ if(!data.is_active||!data.destination_url){$('scanmsg').textContent='QR ini belum diaktifkan. Silakan hubungi penjual.';return}
+ if(!/^https?:\/\//i.test(data.destination_url)){$('scanmsg').textContent='Link tujuan tidak valid.';return}
+ $('scanmsg').textContent='Membuka ulasan '+(data.shop_name||'toko')+'...';
+ location.replace(data.destination_url);
+}
+async function login(){
+ $('loginmsg').classList.add('hidden');
+ const {error}=await client.auth.signInWithPassword({email:$('email').value.trim(),password:$('password').value});
+ if(error){msg('loginmsg','Login gagal: '+error.message);return}
+ hide('login');show('dashboard');await loadItems();
+}
+async function logout(){await client.auth.signOut();location.href=location.pathname}
+async function nextCode(){
+ const {data,error}=await client.from('qr_products').select('code').order('created_at',{ascending:false}).limit(1000);
+ if(error)throw error;
+ let max=0;(data||[]).forEach(x=>{const m=(x.code||'').match(/^QR(\d+)$/);if(m)max=Math.max(max,Number(m[1]));});
+ return 'QR'+String(max+1).padStart(3,'0');
+}
+async function createEmptyQR(){
+ hide('formmsg');
+ try{
+  const code=await nextCode();
+  const {error}=await client.from('qr_products').insert({code,shop_name:null,destination_url:null,is_active:false});
+  if(error){msg('formmsg','Gagal membuat QR kosong: '+error.message);return}
+  msg('formmsg','QR kosong '+code+' berhasil dibuat. Sekarang bisa diunduh atau dicetak.',true);
+  await loadItems();makeQR(code);
+ }catch(e){msg('formmsg','Gagal membuat QR: '+(e.message||e))}
+}
+function selectQR(item){
+ selectedId=item.id;$('code').value=item.code;$('shop').value=item.shop_name||'';$('dest').value=item.destination_url||'';
+ hide('editmsg');window.scrollTo({top:0,behavior:'smooth'});
+}
+async function activateQR(){
+ hide('editmsg');
+ if(!selectedId){msg('editmsg','Pilih QR dari daftar stok terlebih dahulu.');return}
+ const shop=$('shop').value.trim(),dest=$('dest').value.trim();
+ if(!shop||!dest){msg('editmsg','Isi nama toko dan link Google Review.');return}
+ try{const u=new URL(dest);if(!['https:','http:'].includes(u.protocol))throw 0}catch{msg('editmsg','Link harus diawali https:// atau http://');return}
+ const {error}=await client.from('qr_products').update({shop_name:shop,destination_url:dest,is_active:true}).eq('id',selectedId);
+ if(error){msg('editmsg','Gagal mengaktifkan: '+error.message);return}
+ const code=$('code').value;
+ msg('editmsg','QR '+code+' berhasil diaktifkan.',true);
+ selectedId=null;$('code').value='';$('shop').value='';$('dest').value='';
+ await loadItems();makeQR(code);
+}
+function cancelEdit(){selectedId=null;$('code').value='';$('shop').value='';$('dest').value='';hide('editmsg')}
+async function loadItems(){
+ const {data,error}=await client.from('qr_products').select('*').order('created_at',{ascending:false});
+ if(error){$('items').textContent='Gagal memuat: '+error.message;return}
+ $('items').innerHTML='';
+ if(!data.length){$('items').textContent='Belum ada QR. Tekan Buat QR Kosong untuk mulai.';return}
+ data.forEach(item=>{
+  const div=document.createElement('div');div.className='item';
+  const title=document.createElement('strong');title.textContent=item.code+' — '+(item.shop_name||'Belum diisi');
+  const pill=document.createElement('span');pill.className='pill '+(item.is_active?'on':'');pill.textContent=item.is_active?'AKTIF':'KOSONG / NONAKTIF';
+  const link=document.createElement('div');link.className='small';link.textContent=item.destination_url||'Belum ada link Google Review';
+  const actions=document.createElement('div');actions.className='row';actions.style.marginTop='10px';
+  const edit=document.createElement('button');edit.className='secondary';edit.textContent=item.is_active?'Edit toko':'Isi data / Aktivasi';edit.onclick=()=>selectQR(item);
+  const toggle=document.createElement('button');toggle.className=item.is_active?'danger':'secondary';toggle.textContent=item.is_active?'Nonaktifkan':'Lihat QR';toggle.onclick=()=>item.is_active?toggleQR(item):makeQR(item.code);
+  const print=document.createElement('button');print.className='secondary';print.textContent='Cetak / Download';print.onclick=()=>makeQR(item.code);
+  actions.append(edit,toggle,print);div.append(title,pill,link,actions);$('items').append(div);
+ });
+}
+async function toggleQR(item){
+ const {error}=await client.from('qr_products').update({is_active:false}).eq('id',item.id);
+ if(error){alert('Gagal: '+error.message);return}await loadItems();
+}
+function makeQR(code){
+ currentCode=code;
+ const base=location.origin+location.pathname;currentQRUrl=base+'?id='+encodeURIComponent(code);
+ $('qrbox').innerHTML='';new QRCode($('qrbox'),{text:currentQRUrl,width:260,height:260,colorDark:'#000',colorLight:'#fff',correctLevel:QRCode.CorrectLevel.H});
+ $('qrlabel').textContent=code+' • '+currentQRUrl;show('qrpanel');window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'});
+}
+function downloadQR(){
+ const canvas=$('qrbox').querySelector('canvas'),img=$('qrbox').querySelector('img');
+ const url=canvas?canvas.toDataURL('image/png'):img?.src;if(!url)return;
+ const a=document.createElement('a');a.href=url;a.download=(currentCode||'qr-review')+'.png';a.click();
+}
+init();
+</script>
+</body>
+</html>
